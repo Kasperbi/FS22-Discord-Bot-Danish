@@ -3,7 +3,6 @@
 const _ = require('lodash');
 const merge = require('deepmerge');
 const fs = require('fs');
-const eur_kurs = '7.46'
 const {
   Client, GatewayIntentBits, PermissionsBitField, ChannelType,
 } = require('discord.js');
@@ -23,9 +22,12 @@ const {
 } = require('../src/utils/utils');
 const { getNextPurge, willPurge, purgeOldMessages } = require('../src/utils/purge');
 
-const dbPath = process.env.FS22_BOT_DB_PATH;
+// DKK pr. in-game valuta (EUR). Kan overstyres med FARMING_SIMULATOR_BOT_CURRENCY_RATE
+const eur_kurs = parseFloat(process.env.FARMING_SIMULATOR_BOT_CURRENCY_RATE) || 7.46;
+
+const dbPath = process.env.FARMING_SIMULATOR_BOT_DB_PATH;
 const pollIntervalMillis = Math.max(
-  parseInt(process.env.FS22_BOT_POLL_INTERVAL_MINUTES, 10) || 1, // integer or 1
+  parseInt(process.env.FARMING_SIMULATOR_BOT_POLL_INTERVAL_MINUTES, 10) || 1, // integer or 1
   1, // minimum of 1
 ) * 60000;
 
@@ -40,6 +42,10 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
   ],
+});
+
+client.on('error', (error) => {
+  console.error('Discord-klientfejl:', error);
 });
 
 const getUpdateString = (
@@ -89,26 +95,28 @@ const getUpdateString = (
     string += modString;
   }
 
-  const { money, playTime } = newData.careerSavegame;
-  if (previousCareerSavegame.money !== money) {
-    let directionEmoji = '';
-    let moneyDifferenceSign = '';
-    const moneyDifferenceAbsolute = Math.abs(money - previousCareerSavegame.money);
+  if (process.env.FARMING_SIMULATOR_BOT_DISABLE_SAVEGAME_MESSAGES !== 'true') {
+    const { money, playTime } = newData.careerSavegame;
+    if (money !== null && previousCareerSavegame.money !== null && previousCareerSavegame.money !== money) {
+      let directionEmoji = '';
+      let moneyDifferenceSign = '';
+      const moneyDifferenceAbsolute = Math.abs(money - previousCareerSavegame.money);
 
-    if (money > previousCareerSavegame.money) {
-      directionEmoji = ':arrow_up_small:';
-      moneyDifferenceSign = '+';
+      if (money > previousCareerSavegame.money) {
+        directionEmoji = ':arrow_up_small:';
+        moneyDifferenceSign = '+';
+      }
+      if (money < previousCareerSavegame.money) {
+        directionEmoji = ':arrow_down_small:';
+        moneyDifferenceSign = '-';
+      }
+      const dkMoney = Math.round(money * eur_kurs);
+      const dkMoneyDiff = Math.round(moneyDifferenceAbsolute * eur_kurs);
+      string += `:moneybag: Savegame Penge: ${directionEmoji} **${dkMoney.toLocaleString('da-DK')} kr** (${moneyDifferenceSign}${dkMoneyDiff.toLocaleString('da-DK')} kr).\n`;
     }
-    if (money < previousCareerSavegame.money) {
-      directionEmoji = ':arrow_down_small:';
-      moneyDifferenceSign = '-';
+    if (playTime !== null && previousCareerSavegame.playTime !== null && previousCareerSavegame.playTime !== playTime) {
+      string += `:watch: Savegame Spillet Tid: **${formatMinutes(playTime)}**.\n`;
     }
-    let dk_money = Math.round(money * eur_kurs);
-    let dk_money_diff = Math.round(moneyDifferenceAbsolute * eur_kurs);
-    string += `:moneybag: Savegame Penge: ${directionEmoji} **${dk_money.toLocaleString('en-GB')} kr** (${moneyDifferenceSign}${dk_money_diff.toLocaleString('en-GB')} kr).\n`;
-  }
-  if (previousCareerSavegame.playTime !== playTime) {
-    string += `:watch: Savegame Spillet Tid: **${formatMinutes(playTime)}**.\n`;
   }
 
   const { numUsed, capacity, players } = newData.slots;
@@ -143,7 +151,7 @@ const getUpdateString = (
 
     if (Object.keys(newPlayers).length > 0) {
       console.log(newPlayers);
-      string += `    :arrow_right: __**${formatPlayers(newPlayers)}**__ har lige starte sit arbejde på gården.\n`;
+      string += `    :arrow_right: __**${formatPlayers(newPlayers)}**__ har lige startet sit arbejde på gården.\n`;
     }
 
     Object.values(leftPlayers).forEach(({ name: playerName, firstSeen }) => {
@@ -159,12 +167,12 @@ const sendMessage = (message) => {
   if (message) {
     client.channels.cache.filter((channel) => (
       // if we do not have a server name, or we do and it matches
-      !process.env.FS22_BOT_DISCORD_SERVER_NAME
-        || channel.guild.name === process.env.FS22_BOT_DISCORD_SERVER_NAME
+      !process.env.FARMING_SIMULATOR_BOT_DISCORD_SERVER_NAME
+        || channel.guild.name === process.env.FARMING_SIMULATOR_BOT_DISCORD_SERVER_NAME
     )
       // and if we do not have a channel name, or we do and it matches
-      && (!process.env.FS22_BOT_DISCORD_CHANNEL_NAME
-          || channel.name === process.env.FS22_BOT_DISCORD_CHANNEL_NAME)
+      && (!process.env.FARMING_SIMULATOR_BOT_DISCORD_CHANNEL_NAME
+          || channel.name === process.env.FARMING_SIMULATOR_BOT_DISCORD_CHANNEL_NAME)
       // channel is a text channel
       && channel.type === ChannelType.GuildText
       // we have permission to view and send
@@ -212,7 +220,7 @@ const update = () => {
         const data = parseData(rawData, previousPlayers, previousServer);
 
         if (previouslyUnreachable) {
-          if (process.env.FS22_BOT_DISABLE_UNREACHABLE_FOUND_MESSAGES !== 'true') {
+          if (process.env.FARMING_SIMULATOR_BOT_DISABLE_UNREACHABLE_FOUND_MESSAGES !== 'true') {
             sendMessage(':thumbsup: Serveren er igen **online**.');
           }
           db.server.unreachable = false;
@@ -257,7 +265,7 @@ const update = () => {
       console.error(e);
       client.user.setActivity('unknown');
       if (!db.server.unreachable) {
-        if (process.env.FS22_BOT_DISABLE_UNREACHABLE_FOUND_MESSAGES !== 'true') {
+        if (process.env.FARMING_SIMULATOR_BOT_DISABLE_UNREACHABLE_FOUND_MESSAGES !== 'true') {
           sendMessage(':man_shrugging: Serveren er ikke **tilgængelig**.');
         }
         db.server.unreachable = true;
@@ -268,9 +276,9 @@ const update = () => {
   attemptPurge();
 };
 
-client.on('ready', () => {
+client.on('clientReady', () => {
   if (willPurge()) {
-    if (process.env.FS22_BOT_PURGE_DISCORD_CHANNEL_ON_STARTUP) {
+    if (process.env.FARMING_SIMULATOR_BOT_PURGE_DISCORD_CHANNEL_ON_STARTUP === 'true') {
       attemptPurge();
     } else {
       nextPurge = getNextPurge();
@@ -302,7 +310,10 @@ const initialise = () => {
     fs.writeFileSync(dbPath, JSON.stringify(db, null, 2), 'utf8');
   }
 
-  client.login(process.env.FS22_BOT_DISCORD_TOKEN);
+  client.login(process.env.FARMING_SIMULATOR_BOT_DISCORD_TOKEN).catch((e) => {
+    console.error('Kunne ikke logge ind på Discord:', e.message);
+    process.exit(1);
+  });
 };
 
 process.on('beforeExit', (code) => {
